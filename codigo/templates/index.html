@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Fábrica de Chocolate - ERP V1.0</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='crud.css') }}">
 </head>
 
 <body>
@@ -53,10 +54,20 @@
                 {% endwith %}
 
                 <!-- ================================= -->
-                <!-- ABA 1: ESTOQUE DE INGREDIENTES -->
+                <!-- ABA 1: ESTOQUE DE INGREDIENTES    -->
+                <!-- (CONSULTA + EDITAR + EXCLUIR)     -->
                 <!-- ================================= -->
                 <section id="estoque-ingredientes" class="aba-conteudo active">
                     <h2>Estoque de Ingredientes</h2>
+
+                    <!-- CONSULTA POR NOME -->
+                    <form action="{{ url_for('inicio') }}" method="GET" class="form-busca">
+                        <input type="text" name="busca" value="{{ busca }}" placeholder="Buscar ingrediente pelo nome">
+                        <div class="acoes">
+                            <button type="submit">Buscar</button>
+                            <a href="{{ url_for('inicio') }}" class="btn-link">Limpar</a>
+                        </div>
+                    </form>
 
                     <table>
                         <thead>
@@ -65,10 +76,11 @@
                                 <th>Ingrediente</th>
                                 <th>Estoque (Kg)</th>
                                 <th>Situação</th>
+                                <th>Ações</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {% for id, ing in ingredientes.items() %}
+                            {% for id, ing in ingredientes_tabela.items() %}
                             <tr>
                                 <td>{{ id }}</td>
                                 <td>{{ ing.nome }}</td>
@@ -80,10 +92,49 @@
                                         Disponível
                                     {% endif %}
                                 </td>
+                                <td>
+                                    <div class="acoes">
+                                        <button type="button" class="btn-pequeno"
+                                            data-url="{{ url_for('editar_ingrediente', id_ing=id) }}"
+                                            data-nome="{{ ing.nome }}"
+                                            data-estoque="{{ ing.estoque }}"
+                                            onclick="abrirEdicao(this)">Editar</button>
+
+                                        <form action="{{ url_for('excluir_ingrediente_rota', id_ing=id) }}" method="POST"
+                                            onsubmit="return confirm('Tem certeza que deseja excluir este ingrediente?')">
+                                            <button type="submit" class="btn-pequeno perigo">Excluir</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5">Nenhum ingrediente encontrado.</td>
                             </tr>
                             {% endfor %}
                         </tbody>
                     </table>
+                </section>
+
+                <!-- ================================= -->
+                <!-- EDITAR INGREDIENTE (aberta pelo   -->
+                <!-- botão "Editar" da aba 1)          -->
+                <!-- ================================= -->
+                <section id="editar-ingrediente" class="aba-conteudo">
+                    <h2>Editar Ingrediente</h2>
+
+                    <form id="form-editar-ingrediente" action="" method="POST">
+                        <label>Nome do Ingrediente:</label>
+                        <input type="text" name="nome" required>
+
+                        <label>Estoque (Kg):</label>
+                        <input type="number" name="estoque" min="0" required>
+
+                        <div class="acoes">
+                            <button type="submit">Salvar Alterações</button>
+                            <button type="button" class="btn-cinza" onclick="abrirAba('estoque-ingredientes')">Cancelar</button>
+                        </div>
+                    </form>
                 </section>
 
                 <!-- ================================= -->
@@ -304,7 +355,7 @@
                 <section id="cadastrar-chocolate" class="aba-conteudo">
                     <h2>Cadastrar Novo Chocolate</h2>
 
-                    <form action="{{ url_for('cadastrar_chocolate') }}" method="POST">
+                    <form action="{{ url_for('cadastrar_chocolate_rota') }}" method="POST">
                         <label>Nome do Chocolate:</label>
                         <input type="text" name="nome" required>
 
@@ -345,11 +396,28 @@
             const secaoAlvo = document.getElementById(idAba);
             const linkAlvo = document.querySelector(`.tab-link[data-target="${idAba}"]`);
 
-            if (secaoAlvo && linkAlvo) {
+            if (secaoAlvo) {
                 secaoAlvo.classList.add('active');
-                linkAlvo.classList.add('active');
-                localStorage.setItem('abaAtivaERP', idAba);
             }
+
+            // A tela de edição não tem item no menu: mantém "Estoque" destacado
+            const linkMenu = linkAlvo || document.querySelector('.tab-link[data-target="estoque-ingredientes"]');
+            if (linkMenu) linkMenu.classList.add('active');
+
+            if (secaoAlvo && linkAlvo) {
+                localStorage.setItem('abaAtivaERP', idAba);
+            } else if (secaoAlvo) {
+                localStorage.setItem('abaAtivaERP', 'estoque-ingredientes');
+            }
+        }
+
+        // Preenche o formulário de edição com os dados da linha clicada
+        function abrirEdicao(botao) {
+            const form = document.getElementById('form-editar-ingrediente');
+            form.action = botao.dataset.url;
+            form.querySelector('[name="nome"]').value = botao.dataset.nome;
+            form.querySelector('[name="estoque"]').value = botao.dataset.estoque;
+            abrirAba('editar-ingrediente');
         }
 
         links.forEach(link => {

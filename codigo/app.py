@@ -1,453 +1,344 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
-import json
-import os
+import sqlite3
+from contextlib import closing
 from datetime import datetime
+
+from database import conectar, transacao, inicializar_banco, CONSULTAS
 
 app = Flask(__name__)
 app.secret_key = "fabrica_chocolate_erp_v1"
 
-ARQUIVO = "dados_fabrica.json"
-
 
 # =========================================
-# CLASSE INGREDIENTE
+# CRUD DE INGREDIENTE (entidade principal)
 # =========================================
 
-class Ingrediente:
-    def __init__(self, nome, estoque):
-        self.nome = nome
-        self.estoque = estoque
-
-    def to_dict(self):
-        return {
-            "Item": self.nome,
-            "Estoque": [self.estoque]
-        }
-
-    @classmethod
-    def from_dict(cls, dados):
-        return cls(dados["Item"], dados["Estoque"][0])
+def listar_ingredientes(busca=""):
+    """READ: lista todos (ou filtra pelo nome). Retorna {id: {...}}."""
+    with closing(conectar()) as conn:
+        linhas = conn.execute(
+            CONSULTAS["listar_ingredientes"],          # vem do crud.sql
+            {"busca": f"%{busca.strip()}%"},
+        ).fetchall()
+    return {l["id"]: dict(l) for l in linhas}
 
 
-# =========================================
-# CLASSE CHOCOLATE
-# =========================================
+def criar_ingrediente(nome, estoque):
+    """CREATE"""
+    nome = nome.strip()
 
-class Chocolate:
-    def __init__(self, nome, preco, prontos=0, vendidos=0, receita=None):
-        self.nome = nome
-        self.preco = preco
-        self.prontos = prontos
-        self.vendidos = vendidos
-        self.receita = receita if receita is not None else {}
+    if not nome:
+        raise ValueError("Nome inválido!")
 
-    def to_dict(self):
-        return {
-            "Nome": self.nome,
-            "Receita": self.receita,
-            "Prontos": [self.prontos],
-            "Preco": [self.preco],
-            "Vendidos": [self.vendidos]
-        }
+    if estoque <= 0:
+        raise ValueError("Quantidade inválida!")
 
-    @classmethod
-    def from_dict(cls, dados):
-        receita = {
-            int(k): v for k, v in dados.get("Receita", {}).items()
-        }
-
-        return cls(
-            dados["Nome"],
-            dados["Preco"][0],
-            dados["Prontos"][0],
-            dados["Vendidos"][0],
-            receita
-        )
-
-
-# =========================================
-# CLASSE CLIENTE
-# =========================================
-
-class Cliente:
-    def __init__(self, nome, compras=0):
-        self.nome = nome
-        self.compras = compras
-
-    def registrar_compra(self):
-        self.compras += 1
-        return self.compras
-
-    def to_dict(self):
-        return {
-            "Nome": self.nome,
-            "Compras": self.compras
-        }
-
-    @classmethod
-    def from_dict(cls, dados):
-        return cls(dados["Nome"], dados["Compras"])
-
-
-# =========================================
-# CLASSE PRINCIPAL ERP
-# =========================================
-
-class FabricaERP:
-
-    def __init__(self):
-
-        self.ingredientes = {
-            1: Ingrediente("Massa de Cacau (Kg)", 50),
-            2: Ingrediente("Leite em Pó (Kg)", 50),
-            3: Ingrediente("Açúcar (Kg)", 50),
-            4: Ingrediente("Avelã (Kg)", 50)
-        }
-
-        self.chocolates = {
-            1: Chocolate(
-                "Barra ao Leite", 45.00, 5,
-                receita={1: 2, 2: 2, 3: 2}
-            ),
-            2: Chocolate(
-                "Barra Amargo 70%", 55.00, 3,
-                receita={1: 4, 3: 1}
-            ),
-            3: Chocolate(
-                "BomBom de Avelã", 70.00, 2,
-                receita={1: 2, 2: 1, 3: 2, 4: 2}
-            ),
-            4: Chocolate(
-                "Barra de Chocolate Branco", 50.00, 0,
-                receita={2: 3, 3: 2}
-            ),
-            5: Chocolate(
-                "Barra Crocante com Avelã", 60.00, 4,
-                receita={1: 3, 2: 1, 3: 1, 4: 1}
+    try:
+        with transacao() as conn:
+            conn.execute(
+                CONSULTAS["criar_ingrediente"],        # vem do crud.sql
+                {"nome": nome, "estoque": estoque},
             )
-        }
+    except sqlite3.IntegrityError:
+        raise ValueError("Ingrediente já cadastrado!")
 
-        self.historico_producao = []
-        self.caixa_vendas = 0.0
-        self.despesas_compras = 0.0
-        self.clientes = {}
 
-    # =====================================
-    # SALVAR DADOS
-    # =====================================
+def atualizar_ingrediente(id_ing, nome, estoque):
+    """UPDATE"""
+    nome = nome.strip()
 
-    def salvar_dados(self):
+    if not nome:
+        raise ValueError("Nome inválido!")
 
-        dados = {
-            "ingredientes": {
-                k: v.to_dict()
-                for k, v in self.ingredientes.items()
-            },
+    if estoque < 0:
+        raise ValueError("Estoque não pode ser negativo!")
 
-            "chocolates": {
-                k: v.to_dict()
-                for k, v in self.chocolates.items()
-            },
+    try:
+        with transacao() as conn:
+            cur = conn.execute(
+                CONSULTAS["atualizar_ingrediente"],    # vem do crud.sql
+                {"nome": nome, "estoque": estoque, "id": id_ing},
+            )
+            if cur.rowcount == 0:
+                raise ValueError("Ingrediente não encontrado!")
+    except sqlite3.IntegrityError:
+        raise ValueError("Já existe outro ingrediente com esse nome!")
 
-            "historico_producao": self.historico_producao,
-            "caixa_vendas": self.caixa_vendas,
-            "despesas_compras": self.despesas_compras,
 
-            "clientes": {
-                k: v.to_dict()
-                for k, v in self.clientes.items()
-            }
-        }
+def excluir_ingrediente(id_ing):
+    """DELETE (bloqueia se o ingrediente é usado em alguma receita)"""
+    with transacao() as conn:
+        usados = conn.execute(
+            CONSULTAS["chocolates_que_usam_ingrediente"],   # vem do crud.sql
+            {"id": id_ing},
+        ).fetchall()
 
-        with open(ARQUIVO, "w", encoding="utf-8") as arquivo:
-            json.dump(dados, arquivo, ensure_ascii=False, indent=4)
+        if usados:
+            nomes = ", ".join(u["nome"] for u in usados)
+            raise ValueError(
+                f"Não é possível excluir: ingrediente usado na receita de {nomes}."
+            )
 
-    # =====================================
-    # CARREGAR DADOS
-    # =====================================
+        cur = conn.execute(CONSULTAS["excluir_ingrediente"], {"id": id_ing})   # crud.sql
 
-    def carregar_dados(self):
-
-        if not os.path.exists(ARQUIVO):
-            return
-
-        with open(ARQUIVO, "r", encoding="utf-8") as arquivo:
-            dados = json.load(arquivo)
-
-        self.ingredientes = {
-            int(k): Ingrediente.from_dict(v)
-            for k, v in dados["ingredientes"].items()
-        }
-
-        self.chocolates = {
-            int(k): Chocolate.from_dict(v)
-            for k, v in dados["chocolates"].items()
-        }
-
-        self.clientes = {
-            k: Cliente.from_dict(v)
-            for k, v in dados.get("clientes", {}).items()
-        }
-
-        self.historico_producao = dados.get(
-            "historico_producao", []
-        )
-
-        self.caixa_vendas = dados.get("caixa_vendas", 0.0)
-
-        self.despesas_compras = dados.get(
-            "despesas_compras", 0.0
-        )
-
-    # =====================================
-    # REPOR INGREDIENTES
-    # =====================================
-
-    def comprar_ingredientes(self, escolha, quantidade, custo):
-
-        if escolha not in self.ingredientes:
+        if cur.rowcount == 0:
             raise ValueError("Ingrediente não encontrado!")
 
-        if quantidade <= 0:
-            raise ValueError("Quantidade inválida!")
 
-        if custo < 0:
-            raise ValueError("Valor inválido!")
+# =========================================
+# DEMAIS REGRAS DO ERP (agora no banco)
+# =========================================
 
-        self.ingredientes[escolha].estoque += quantidade
-        self.despesas_compras += custo
+def listar_chocolates():
+    with closing(conectar()) as conn:
+        linhas = conn.execute(
+            "SELECT id, nome, preco, prontos, vendidos FROM chocolates ORDER BY id"
+        ).fetchall()
+    return {l["id"]: dict(l) for l in linhas}
 
-        self.salvar_dados()
 
-    # =====================================
-    # PRODUZIR CHOCOLATES
-    # =====================================
+def comprar_ingredientes(escolha, quantidade, custo):
 
-    def produzir_chocolate(self, escolha, lotes):
+    if quantidade <= 0:
+        raise ValueError("Quantidade inválida!")
 
-        if escolha not in self.chocolates:
+    if custo < 0:
+        raise ValueError("Valor inválido!")
+
+    with transacao() as conn:
+        cur = conn.execute(
+            "UPDATE ingredientes SET estoque = estoque + ? WHERE id = ?",
+            (quantidade, escolha),
+        )
+
+        if cur.rowcount == 0:
+            raise ValueError("Ingrediente não encontrado!")
+
+        conn.execute(
+            "UPDATE caixa SET despesas_compras = despesas_compras + ? WHERE id = 1",
+            (custo,),
+        )
+
+
+def produzir_chocolate(escolha, lotes):
+
+    if lotes <= 0:
+        raise ValueError("Quantidade inválida!")
+
+    with transacao() as conn:
+        choc = conn.execute(
+            "SELECT id, nome FROM chocolates WHERE id = ?", (escolha,)
+        ).fetchone()
+
+        if choc is None:
             raise ValueError("Chocolate inválido!")
 
-        if lotes <= 0:
-            raise ValueError("Quantidade inválida!")
+        receita = conn.execute(
+            "SELECT r.ingrediente_id, r.quantidade, i.nome, i.estoque "
+            "FROM receitas r JOIN ingredientes i ON i.id = r.ingrediente_id "
+            "WHERE r.chocolate_id = ?",
+            (escolha,),
+        ).fetchall()
 
-        chocolate = self.chocolates[escolha]
+        for item in receita:
+            if item["estoque"] < item["quantidade"] * lotes:
+                raise ValueError(f"Falta {item['nome']} no estoque!")
 
-        for id_ing, qtd_por_caixa in chocolate.receita.items():
-
-            necessario = qtd_por_caixa * lotes
-
-            if self.ingredientes[id_ing].estoque < necessario:
-                raise ValueError(
-                    f"Falta {self.ingredientes[id_ing].nome} no estoque!"
-                )
-
-        for id_ing, qtd_por_caixa in chocolate.receita.items():
-
-            self.ingredientes[id_ing].estoque -= (
-                qtd_por_caixa * lotes
+        for item in receita:
+            conn.execute(
+                "UPDATE ingredientes SET estoque = estoque - ? WHERE id = ?",
+                (item["quantidade"] * lotes, item["ingrediente_id"]),
             )
 
-        chocolate.prontos += lotes
+        conn.execute(
+            "UPDATE chocolates SET prontos = prontos + ? WHERE id = ?",
+            (lotes, escolha),
+        )
 
         agora = datetime.now().strftime("%d/%m/%Y %H:%M")
 
-        self.historico_producao.append(
-            f"[{agora}] {lotes}x {chocolate.nome}"
+        conn.execute(
+            "INSERT INTO historico_producao (descricao) VALUES (?)",
+            (f"[{agora}] {lotes}x {choc['nome']}",),
         )
 
-        self.salvar_dados()
 
-    # =====================================
-    # CADASTRAR INGREDIENTE
-    # =====================================
+def cadastrar_chocolate(nome, preco, receita):
 
-    def cadastrar_ingrediente(self, nome, estoque):
+    nome = nome.strip()
 
-        if not nome.strip():
-            raise ValueError("Nome inválido!")
+    if not nome:
+        raise ValueError("Nome inválido!")
 
-        if estoque <= 0:
-            raise ValueError("Quantidade inválida!")
+    if preco <= 0:
+        raise ValueError("Preço inválido!")
 
-        if any(
-            ing.nome.strip().lower() == nome.strip().lower()
-            for ing in self.ingredientes.values()
-        ):
-            raise ValueError("Ingrediente já cadastrado!")
+    if not receita:
+        raise ValueError("O chocolate precisa de ingredientes!")
 
-        novo_id = max(self.ingredientes.keys(), default=0) + 1
+    try:
+        with transacao() as conn:
+            cur = conn.execute(
+                "INSERT INTO chocolates (nome, preco) VALUES (?, ?)",
+                (nome, preco),
+            )
+            novo_id = cur.lastrowid
 
-        self.ingredientes[novo_id] = Ingrediente(
-            nome, estoque
-        )
+            for id_ing, qtd in receita.items():
+                existe = conn.execute(
+                    "SELECT 1 FROM ingredientes WHERE id = ?", (id_ing,)
+                ).fetchone()
 
-        self.salvar_dados()
+                if not existe:
+                    raise ValueError("Ingrediente da receita não encontrado!")
 
-    # =====================================
-    # CADASTRAR CHOCOLATE
-    # =====================================
+                conn.execute(
+                    "INSERT INTO receitas (chocolate_id, ingrediente_id, quantidade) "
+                    "VALUES (?, ?, ?)",
+                    (novo_id, id_ing, qtd),
+                )
+    except sqlite3.IntegrityError:
+        raise ValueError("Chocolate já cadastrado!")
 
-    def cadastrar_chocolate(self, nome, preco, receita):
 
-        if not nome.strip():
-            raise ValueError("Nome inválido!")
+def vender_chocolates(carrinho, cpf="", nome_cliente=""):
 
-        if preco <= 0:
-            raise ValueError("Preço inválido!")
+    if not carrinho:
+        raise ValueError("Carrinho vazio!")
 
-        if not receita:
-            raise ValueError("O chocolate precisa de ingredientes!")
+    # Mantém só os dígitos, para "123.456.789-00" e "12345678900"
+    # serem o mesmo cliente no programa de fidelidade
+    cpf = "".join(c for c in (cpf or "") if c.isdigit())
 
-        if any(
-            choc.nome.strip().lower() == nome.strip().lower()
-            for choc in self.chocolates.values()
-        ):
-            raise ValueError("Chocolate já cadastrado!")
+    nome_informado = (nome_cliente or "").strip()
+    nome_final = nome_informado or "Cliente Balcão"
 
-        for id_ing in receita:
-            if id_ing not in self.ingredientes:
-                raise ValueError("Ingrediente da receita não encontrado!")
+    total = 0.0
+    total_caixas = sum(carrinho.values())
+    ganhou_brinde = False
 
-        novo_id = max(self.chocolates.keys(), default=0) + 1
+    with transacao() as conn:
 
-        self.chocolates[novo_id] = Chocolate(
-            nome,
-            preco,
-            receita=receita
-        )
-
-        self.salvar_dados()
-
-    # =====================================
-    # VENDER CHOCOLATES
-    # =====================================
-
-    def vender_chocolates(self, carrinho, cpf="", nome_cliente="Cliente Balcão"):
-
-        if not carrinho:
-            raise ValueError("Carrinho vazio!")
-
-        # Mantém só os dígitos, para "123.456.789-00" e "12345678900"
-        # serem o mesmo cliente no programa de fidelidade
-        cpf = "".join(c for c in (cpf or "") if c.isdigit())
-
-        nome_informado = (nome_cliente or "").strip()
-        nome_cliente = nome_informado or "Cliente Balcão"
-
-        total = 0.0
-        total_caixas = sum(carrinho.values())
-
-        # Verifica o estoque antes de realizar a venda
+        # Confere o estoque antes de vender
+        chocolates = {}
 
         for id_item, quantidade in carrinho.items():
+            choc = conn.execute(
+                "SELECT id, nome, preco, prontos FROM chocolates WHERE id = ?",
+                (id_item,),
+            ).fetchone()
 
-            if id_item not in self.chocolates:
+            if choc is None:
                 raise ValueError("Chocolate inválido!")
-
-            chocolate = self.chocolates[id_item]
 
             if quantidade <= 0:
                 raise ValueError("Quantidade inválida!")
 
-            if chocolate.prontos < quantidade:
-                raise ValueError(
-                    f"Estoque insuficiente para {chocolate.nome}!"
-                )
+            if choc["prontos"] < quantidade:
+                raise ValueError(f"Estoque insuficiente para {choc['nome']}!")
 
-        # Identifica o cliente
+            chocolates[id_item] = choc
 
-        ganhou_brinde = False
-
+        # Cliente + fidelidade (a cada 5 compras)
         if cpf:
+            cliente = conn.execute(
+                "SELECT nome, compras FROM clientes WHERE cpf = ?", (cpf,)
+            ).fetchone()
 
-            if cpf not in self.clientes:
+            if cliente is None:
+                conn.execute(
+                    "INSERT INTO clientes (cpf, nome, compras) VALUES (?, ?, 0)",
+                    (cpf, nome_informado or "Cliente"),
+                )
+                nome_final = nome_informado or "Cliente"
+                compras = 0
+            else:
+                nome_final = cliente["nome"]
+                compras = cliente["compras"]
 
-                self.clientes[cpf] = Cliente(nome_informado or "Cliente")
+            compras += 1
 
-            cliente = self.clientes[cpf]
-            nome_cliente = cliente.nome
+            conn.execute(
+                "UPDATE clientes SET compras = ? WHERE cpf = ?", (compras, cpf)
+            )
 
-            total_compras = cliente.registrar_compra()
-
-            # Fidelidade: a cada 5 compras
-
-            if total_compras % 5 == 0:
-
-                for id_item in carrinho:
-
-                    chocolate = self.chocolates[id_item]
-
-                    if chocolate.prontos > carrinho[id_item]:
-
-                        chocolate.prontos -= 1
+            if compras % 5 == 0:
+                for id_item, quantidade in carrinho.items():
+                    if chocolates[id_item]["prontos"] > quantidade:
+                        conn.execute(
+                            "UPDATE chocolates SET prontos = prontos - 1 WHERE id = ?",
+                            (id_item,),
+                        )
                         ganhou_brinde = True
                         break
 
         # Registra a venda
-
         for id_item, quantidade in carrinho.items():
+            choc = chocolates[id_item]
 
-            chocolate = self.chocolates[id_item]
+            conn.execute(
+                "UPDATE chocolates "
+                "SET prontos = prontos - ?, vendidos = vendidos + ? WHERE id = ?",
+                (quantidade, quantidade, id_item),
+            )
 
-            chocolate.prontos -= quantidade
-            chocolate.vendidos += quantidade
-
-            total += chocolate.preco * quantidade
+            total += choc["preco"] * quantidade
 
         # Desconto de atacado
-
         desconto = 0.0
 
         if total_caixas >= 5:
-
             desconto = round(total * 0.10, 2)
             total -= desconto
 
         total = round(total, 2)
 
-
-        self.caixa_vendas += total
-
-        self.salvar_dados()
-
-        return {
-            "cliente": nome_cliente,
-            "total": total,
-            "desconto": desconto,
-            "caixas": total_caixas,
-            "brinde": ganhou_brinde
-        }
-
-    # =====================================
-    # RELATÓRIO
-    # =====================================
-
-    def ver_relatorio(self):
-
-        lucro = self.caixa_vendas - self.despesas_compras
-
-        campeao = max(
-            self.chocolates.values(),
-            key=lambda choc: choc.vendidos,
-            default=None
+        conn.execute(
+            "UPDATE caixa SET receita_vendas = receita_vendas + ? WHERE id = 1",
+            (total,),
         )
 
-        return {
-            "receita": self.caixa_vendas,
-            "despesas": self.despesas_compras,
-            "lucro": lucro,
-            "historico": self.historico_producao,
-            "campeao": campeao
-        }
+    return {
+        "cliente": nome_final,
+        "total": total,
+        "desconto": desconto,
+        "caixas": total_caixas,
+        "brinde": ganhou_brinde,
+    }
+
+
+def ver_relatorio():
+    with closing(conectar()) as conn:
+        caixa = conn.execute(
+            "SELECT receita_vendas, despesas_compras FROM caixa WHERE id = 1"
+        ).fetchone()
+
+        historico = [
+            l["descricao"]
+            for l in conn.execute(
+                "SELECT descricao FROM historico_producao ORDER BY id"
+            ).fetchall()
+        ]
+
+        campeao = conn.execute(
+            "SELECT nome, vendidos FROM chocolates "
+            "ORDER BY vendidos DESC, id ASC LIMIT 1"
+        ).fetchone()
+
+    return {
+        "receita": caixa["receita_vendas"],
+        "despesas": caixa["despesas_compras"],
+        "lucro": caixa["receita_vendas"] - caixa["despesas_compras"],
+        "historico": historico,
+        "campeao": dict(campeao) if campeao else None,
+    }
 
 
 # =========================================
-# INICIALIZAÇÃO DO SISTEMA
+# CRIA O BANCO AO INICIAR
 # =========================================
 
-fabrica = FabricaERP()
-fabrica.carregar_dados()
+inicializar_banco()
 
 
 # =========================================
@@ -467,28 +358,78 @@ def texto_erro(erro):
     return mensagem
 
 
-
 # =========================================
-# ROTA PRINCIPAL
+# ROTA PRINCIPAL (CONSULTA)
 # =========================================
 
 @app.route("/")
 def inicio():
 
-    relatorio = fabrica.ver_relatorio()
+    busca = request.args.get("busca", "").strip()
 
     return render_template(
         "index.html",
 
-        ingredientes=fabrica.ingredientes,
-        chocolates=fabrica.chocolates,
+        ingredientes=listar_ingredientes(),                # todos (selects)
+        ingredientes_tabela=listar_ingredientes(busca),    # tabela (com busca)
+        busca=busca,
 
-        relatorio=relatorio,
-
-        clientes=fabrica.clientes,
-
+        chocolates=listar_chocolates(),
+        relatorio=ver_relatorio(),
         carrinho=session.get("carrinho", {})
     )
+
+
+# =========================================
+# ROTAS DO CRUD DE INGREDIENTE
+# =========================================
+
+@app.route("/cadastrar_ingrediente", methods=["POST"])
+def cadastrar_ingrediente():
+
+    try:
+        nome = request.form["nome"].strip()
+        estoque = int(request.form["estoque"])
+
+        criar_ingrediente(nome, estoque)
+
+        flash("Ingrediente cadastrado com sucesso!", "sucesso")
+
+    except (ValueError, KeyError) as erro:
+        flash(texto_erro(erro), "erro")
+
+    return redirect(url_for("inicio"))
+
+
+@app.route("/editar_ingrediente/<int:id_ing>", methods=["POST"])
+def editar_ingrediente(id_ing):
+
+    try:
+        nome = request.form["nome"].strip()
+        estoque = int(request.form["estoque"])
+
+        atualizar_ingrediente(id_ing, nome, estoque)
+
+        flash("Ingrediente atualizado com sucesso!", "sucesso")
+
+    except (ValueError, KeyError) as erro:
+        flash(texto_erro(erro), "erro")
+
+    return redirect(url_for("inicio"))
+
+
+@app.route("/excluir_ingrediente/<int:id_ing>", methods=["POST"])
+def excluir_ingrediente_rota(id_ing):
+
+    try:
+        excluir_ingrediente(id_ing)
+
+        flash("Ingrediente excluído com sucesso!", "sucesso")
+
+    except ValueError as erro:
+        flash(texto_erro(erro), "erro")
+
+    return redirect(url_for("inicio"))
 
 
 # =========================================
@@ -499,16 +440,11 @@ def inicio():
 def repor():
 
     try:
-
         escolha = int(request.form["ingrediente"])
         quantidade = int(request.form["quantidade"])
-        custo = float(
-            request.form["custo"].replace(",", ".")
-        )
+        custo = float(request.form["custo"].replace(",", "."))
 
-        fabrica.comprar_ingredientes(
-            escolha, quantidade, custo
-        )
+        comprar_ingredientes(escolha, quantidade, custo)
 
         flash("Estoque atualizado com sucesso!", "sucesso")
 
@@ -526,11 +462,10 @@ def repor():
 def produzir():
 
     try:
-
         escolha = int(request.form["chocolate"])
         lotes = int(request.form["lotes"])
 
-        fabrica.produzir_chocolate(escolha, lotes)
+        produzir_chocolate(escolha, lotes)
 
         flash("Produção concluída com sucesso!", "sucesso")
 
@@ -541,18 +476,19 @@ def produzir():
 
 
 # =========================================
-# ROTA PARA ADICIONAR AO CARRINHO
+# ROTAS DO CARRINHO
 # =========================================
 
 @app.route("/adicionar", methods=["POST"])
 def adicionar():
 
     try:
-
         escolha = int(request.form["produto"])
         quantidade = int(request.form["quantidade"])
 
-        if escolha not in fabrica.chocolates:
+        chocolates = listar_chocolates()
+
+        if escolha not in chocolates:
             raise ValueError("Chocolate inválido!")
 
         if quantidade <= 0:
@@ -562,7 +498,7 @@ def adicionar():
 
         nova_quantidade = carrinho.get(str(escolha), 0) + quantidade
 
-        if nova_quantidade > fabrica.chocolates[escolha].prontos:
+        if nova_quantidade > chocolates[escolha]["prontos"]:
             raise ValueError("Estoque insuficiente!")
 
         carrinho[str(escolha)] = nova_quantidade
@@ -574,13 +510,8 @@ def adicionar():
     except (ValueError, KeyError) as erro:
         flash(texto_erro(erro), "erro")
 
-
     return redirect(url_for("inicio"))
 
-
-# =========================================
-# ROTA PARA REMOVER PRODUTO DO CARRINHO
-# =========================================
 
 @app.route("/remover/<int:id_item>", methods=["POST"])
 def remover(id_item):
@@ -602,7 +533,6 @@ def remover(id_item):
 def finalizar_venda():
 
     try:
-
         carrinho = {
             int(k): int(v)
             for k, v in session.get("carrinho", {}).items()
@@ -611,9 +541,7 @@ def finalizar_venda():
         cpf = request.form.get("cpf", "").strip()
         nome = request.form.get("nome", "").strip()
 
-        resultado = fabrica.vender_chocolates(
-            carrinho, cpf, nome
-        )
+        resultado = vender_chocolates(carrinho, cpf, nome)
 
         session["carrinho"] = {}
 
@@ -638,50 +566,21 @@ def finalizar_venda():
 
 
 # =========================================
-# ROTA PARA CADASTRAR INGREDIENTE
-# =========================================
-
-@app.route("/cadastrar_ingrediente", methods=["POST"])
-def cadastrar_ingrediente():
-
-    try:
-
-        nome = request.form["nome"].strip()
-        estoque = int(request.form["estoque"])
-
-        fabrica.cadastrar_ingrediente(nome, estoque)
-
-        flash("Ingrediente cadastrado com sucesso!", "sucesso")
-
-    except (ValueError, KeyError) as erro:
-        flash(texto_erro(erro), "erro")
-
-
-    return redirect(url_for("inicio"))
-
-
-# =========================================
 # ROTA PARA CADASTRAR CHOCOLATE
 # =========================================
 
 @app.route("/cadastrar_chocolate", methods=["POST"])
-def cadastrar_chocolate():
+def cadastrar_chocolate_rota():
 
     try:
-
         nome = request.form["nome"].strip()
-
-        preco = float(
-            request.form["preco"].replace(",", ".")
-        )
+        preco = float(request.form["preco"].replace(",", "."))
 
         receita = {}
 
-        for id_ing in fabrica.ingredientes:
+        for id_ing in listar_ingredientes():
 
-            quantidade = int(
-                request.form.get(f"ingrediente_{id_ing}", 0)
-            )
+            quantidade = int(request.form.get(f"ingrediente_{id_ing}", 0))
 
             if quantidade < 0:
                 raise ValueError("Quantidade inválida!")
@@ -689,9 +588,7 @@ def cadastrar_chocolate():
             if quantidade > 0:
                 receita[id_ing] = quantidade
 
-        fabrica.cadastrar_chocolate(
-            nome, preco, receita
-        )
+        cadastrar_chocolate(nome, preco, receita)
 
         flash("Chocolate cadastrado com sucesso!", "sucesso")
 

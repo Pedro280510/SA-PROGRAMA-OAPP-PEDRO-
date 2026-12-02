@@ -1,0 +1,68 @@
+
+/* =========================================
+   CRUD DE INGREDIENTES
+========================================= */
+
+.acoes {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.acoes form {
+    margin: 0;
+}
+
+.form-busca {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+}
+
+.form-busca input {
+    margin-bottom: 0;
+}
+
+.btn-pequeno {
+    padding: 7px 14px;
+    font-size: 13px;
+}
+
+button.perigo {
+    background-color: #a12c2c;
+}
+
+button.perigo:hover {
+    background-color: #7d1f1f;
+}
+
+button.btn-cinza {
+    background-color: #8a7d73;
+}
+
+button.btn-cinza:hover {
+    background-color: #6f645b;
+}
+
+.btn-link {
+    display: inline-block;
+    padding: 12px 22px;
+    background-color: #8a7d73;
+    color: #ffffff;
+    border-radius: 7px;
+    font-size: 15px;
+    font-weight: bold;
+    text-decoration: none;
+    transition: 0.3s;
+}
+
+.btn-link:hover {
+    background-color: #6f645b;
+}
+
+@media (max-width: 600px) {
+    .form-busca {
+        flex-direction: column;
+    }
+}
