@@ -1,123 +1,126 @@
-# Da Ideia ao Código: Construção de Aplicações Funcionais
+# 🍫 Fábrica de Chocolate — Sistema ERP Web
 
-**Curso:** Técnico em Desenvolvimento de Sistemas  
-**Unidade curricular:** Programação de Aplicativos  
-**Situação de Aprendizagem (SA) nº 1**  
-**Material comum às turmas da manhã e da tarde**
+Sistema web de gestão (ERP) desenvolvido em **Python (Flask)** e **SQLite** para o controle completo de uma fábrica de chocolates. A aplicação gerencia desde o cadastro de matérias-primas e receitas até a produção de lotes, vendas com carrinho, programa de fidelidade e fluxo de caixa.
 
-## Seu primeiro desafio como desenvolvedor
+---
 
-> Imagine que você acabou de entrar para a equipe de uma empresa de tecnologia.
-> A empresa atende clientes de diferentes setores, e cada cliente deseja
-> automatizar um processo ou resolver um problema.
->
-> Seu papel é **escolher um desses clientes, entender sua necessidade e construir,
-> etapa por etapa, um aplicativo funcional**.
-> Você não precisa ter um projeto pronto: vamos começar pelo código, aprender a
-> criar a interface e depois integrar um banco de dados.
+## 📋 Funcionalidades Principais
 
-**Escolha somente um projeto entre as dez opções previstas na SA:**
+### 🥜 Ingredientes
+* **CRUD completo:** cadastro, listagem com filtro de busca por nome, edição de estoque e exclusão.
+* **Exclusão protegida:** não é possível excluir um ingrediente vinculado a alguma receita.
 
-1. Delivery de comida
-2. Aplicativo de transporte
-3. Loja de departamentos
-4. Streaming de vídeo
-5. Gerenciamento de estoque
-6. Hospital
-7. Escola
-8. Empresa de Recursos Humanos (RH)
-9. Oficina mecânica
-10. Fábrica de chocolate
+### 🛒 Reposição de Estoque & Compras
+* Registro de compra de matérias-primas com **atualização automática do estoque**.
+* Lançamento automático da compra nas **despesas do caixa**.
 
-Cada projeto tem particularidades. Pense no que o usuário desse sistema precisa
-fazer, qual informação será recebida e qual resultado o aplicativo deve produzir.
+### 📖 Catálogo e Receitas de Chocolates
+* Cadastro de novos produtos com **preço de venda**.
+* Definição da **quantidade exata de cada ingrediente** necessária por lote.
 
-Leia a **[Situação de Aprendizagem integral](documentos/SA_INTEGRAL.md)**.
-O texto institucional está reproduzido nessa página, separado das orientações do professor.
+### 🏭 Controle de Produção
+* Fabricação de lotes com **baixa automática** nos ingredientes utilizados.
+* Incremento do estoque de produtos prontos.
+* Registro no histórico com **data e hora**.
 
-## Como o projeto será desenvolvido?
+### 💰 Ponto de Venda (PDV) & Carrinho
+* Adição e remoção de itens via sessão (`Flask session`) com **validação de estoque em tempo real**.
+* **Desconto de atacado:** 10% automático para compras de **5 ou mais caixas**.
+* **Programa de fidelidade:**
+  * Identificação do cliente por **CPF** (com normalização de pontuação).
+  * A cada **5 compras**, o cliente ganha **1 caixa extra de brinde**, caso haja estoque excedente.
 
-| Etapa | Foco | Resultado a demonstrar |
-| --- | --- | --- |
-| **Bloco 2 — Entrega 1** | Código Python | Uma funcionalidade inicial executável; código-fonte organizado e comentado; testes e explicação da solução. |
-| **Etapa de interface** | HTML, CSS e interação | Interface funcional relacionada ao projeto escolhido. |
-| **Etapa de banco de dados** | Modelo relacional e SQL | Estrutura do banco e operações de cadastro, consulta, atualização e exclusão, conforme os requisitos. |
-| **Etapa integradora** | Aplicação completa | Código, interface e banco integrados; documentação técnica e apresentação. |
+### 📊 Relatório Gerencial
+* Receita bruta.
+* Despesas com compras.
+* Lucro líquido.
+* Histórico de produção.
+* Produto campeão de vendas.
 
-**Na avaliação prática B2 será cobrado o código Python, não o HTML/CSS nem o banco de dados.**
-As etapas seguintes serão orientadas ao longo das aulas. As datas, critérios
-específicos e instrumentos de avaliação serão comunicados pelo professor.
+---
 
-### O que observar na Entrega 1 (B2)?
+## 🛠️ Tecnologias Utilizadas
 
-- Uma funcionalidade inicial adequada ao problema escolhido.
-- Organização do código, nomes claros e comentários úteis.
-- Aplicação de funções, classes ou módulos, quando apropriado ao problema.
-- Execução e capacidade de explicar o que o programa faz.
-- Testes e verificação de entradas inválidas, quando aplicável.
+| Camada         | Tecnologia                                                        |
+| -------------- | ----------------------------------------------------------------- |
+| **Back-end**   | Python 3, Flask                                                   |
+| **Banco**      | SQLite 3 (chaves estrangeiras e transações seguras)               |
+| **Front-end**  | HTML5 / Jinja2 (`templates/index.html`)                           |
 
-Esses itens sintetizam as capacidades do bloco; **não substituem o enunciado
-nem os critérios de avaliação comunicados em aula**.
+---
 
-## Estrutura do repositório
+## 📂 Estrutura do Projeto
+
+Para que o sistema funcione corretamente, mantenha os arquivos organizados da seguinte forma:
 
 ```text
-.
-├── README.md
-├── documentos/
-│   └── SA_INTEGRAL.md
-├── codigo/
-│   └── app.py
-├── interface/
-│   ├── index.html
-│   ├── style.css
-│   └── script.js
-├── banco_de_dados/
-│   ├── estrutura.sql
-│   └── crud.sql
-└── .gitignore
+fabrica-chocolate-erp/
+│
+├── app.py               # Rotas Flask, regras de negócio e controle de sessão
+├── database.py          # Conexão SQLite, gerenciador de transações e leitura dos arquivos .sql
+├── schema.sql           # DDL com a criação das tabelas (ingredientes, chocolates, receitas, etc.)
+├── crud.sql             # Consultas SQL nomeadas (-- name: ...) para o CRUD de ingredientes
+└── templates/
+    └── index.html       # Interface web principal do sistema
 ```
 
-**Todos os arquivos de código, interface e banco estão vazios propositalmente.**
-Você desenvolverá seu próprio projeto. Não existe solução pronta nesse repositório.
+---
 
-- **`codigo/app.py`**: seu código Python.
-- **`interface/`**: estrutura, estilo e comportamentos da interface.
-- **`banco_de_dados/`**: definição das tabelas e comandos SQL do seu sistema.
-- **`documentos/SA_INTEGRAL.md`**: enunciado e capacidades institucionais da SA.
+## 🚀 Como Executar
 
-A estrutura é um ponto de partida; o professor orientará possíveis ajustes.
+### Pré-requisitos
+* Python 3.9 ou superior
+* `pip`
 
-## Como registrar e entregar seu trabalho
+### Passo a passo
 
-1. Leia a SA e selecione seu projeto.
-2. No repositório-base, clique em **Use this template → Create a new repository**.
-3. Crie **um repositório privado na sua própria conta**, com nome identificável para a disciplina.
-4. Clone seu repositório individual no computador e trabalhe nos arquivos da etapa atual.
-5. Faça `commit` e `push` no **seu próprio repositório**, registrando sua evolução.
-6. Compartilhe o link com o professor e, se solicitado, convide-o como colaborador para acesso ao repositório privado.
-7. Apresente a funcionalidade em execução e explique suas decisões técnicas.
+```bash
+# 1. Clone o repositório
+git clone <url-do-repositorio>
+cd fabrica-chocolate-erp
 
-> **Atenção:** não envie suas entregas à `main` do repositório-base do professor.
-> Cada aluno terá histórico próprio, e os trabalhos não serão misturados.
-> Em repositórios privados de contas pessoais, convidar alguém como colaborador
-> também lhe concede permissão de escrita nesse repositório individual.
+# 2. (Opcional) Crie e ative um ambiente virtual
+python -m venv venv
+source venv/bin/activate        # Linux/macOS
+venv\Scripts\activate           # Windows
 
-### Exemplos de mensagens de commit
+# 3. Instale as dependências
+pip install flask
 
-- `docs: registra escolha do contexto`
-- `feat: inicia primeira funcionalidade`
-- `refactor: organiza funções e comentários`
-- `test: verifica comportamento com entrada inválida`
+# 4. Inicie a aplicação
+python app.py
+```
 
-## Conduta e cuidados
+Acesse no navegador: **http://127.0.0.1:5000**
 
-Desenvolva suas próprias soluções, teste o que escrever e esteja preparado para
-explicar o código. Use dados fictícios e **não publique senhas, credenciais,
-chaves de API nem dados pessoais reais**.
+> O banco SQLite é criado automaticamente a partir do `schema.sql` na primeira execução.
 
-**Documento de referência:** [Situação de Aprendizagem nº 1 — Da Ideia ao Código](documentos/SA_INTEGRAL.md).
+---
 
-## Pedro de Melo
-## Dessenvolvimento de Sitemas período Vespertino
-## Fábrica de Chocolate
+## 📐 Regras de Negócio
+
+| Regra                    | Descrição                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------- |
+| **Exclusão de ingrediente** | Bloqueada se o ingrediente fizer parte de qualquer receita.                                    |
+| **Compra de insumos**    | Soma a quantidade ao estoque e registra o valor como despesa.                                     |
+| **Produção**             | Só ocorre se houver estoque suficiente de todos os ingredientes da receita.                       |
+| **Venda**                | Itens são validados contra o estoque de produtos prontos ao entrar no carrinho.                   |
+| **Desconto de atacado**  | 10% sobre o total quando a quantidade de caixas for **≥ 5**.                                      |
+| **Fidelidade**           | A cada 5 compras do mesmo CPF, 1 caixa de brinde (somente se houver estoque excedente).           |
+| **CPF**                  | Pontos e traços são removidos antes da consulta e do registro.                                    |
+
+---
+
+## 🧭 Fluxo de Uso Sugerido
+
+1. **Cadastre os ingredientes** e dê entrada no estoque via compras.
+2. **Crie os chocolates** informando preço e a receita (ingredientes por lote).
+3. **Produza lotes** para abastecer o estoque de produtos prontos.
+4. **Venda pelo PDV**, adicionando itens ao carrinho e informando o CPF do cliente (opcional).
+5. **Acompanhe os resultados** no relatório gerencial.
+
+---
+
+## 📄 Licença
+
+Projeto de uso educacional. Defina aqui a licença de sua preferência (ex.: MIT).
