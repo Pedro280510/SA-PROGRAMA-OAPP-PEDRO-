@@ -38,7 +38,7 @@
 
             <header>
                 <h1>FÁBRICA DE CHOCOLATE</h1>
-                <h2>Sistema ERP V1.0</h2>
+                <h2>Sistema ERP V2.0</h2>
                 <p>Sistema de Gerenciamento da Fábrica</p>
             </header>
 
@@ -175,6 +175,7 @@
                                 <th>Chocolate</th>
                                 <th>Caixas Prontas</th>
                                 <th>Preço (R$)</th>
+                                <th>Receita (por caixa)</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -184,6 +185,13 @@
                                 <td>{{ choc.nome }}</td>
                                 <td>{{ choc.prontos }}</td>
                                 <td>R$ {{ "%.2f"|format(choc.preco) }}</td>
+                                <td>
+                                    {% for item in choc.receita %}
+                                        {{ item.nome }}: {{ item.quantidade }} Kg{% if not loop.last %}<br>{% endif %}
+                                    {% else %}
+                                        Sem receita cadastrada
+                                    {% endfor %}
+                                </td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -212,6 +220,20 @@
 
                         <button type="submit">Produzir Chocolate</button>
                     </form>
+
+                    <h3>Receita de cada chocolate (por caixa)</h3>
+                    <ul>
+                        {% for id, choc in chocolates.items() %}
+                        <li>
+                            <strong>{{ choc.nome }}</strong> consome:
+                            {% for item in choc.receita %}
+                                {{ item.quantidade }} Kg de {{ item.nome }}{% if not loop.last %}, {% endif %}
+                            {% else %}
+                                nenhum ingrediente cadastrado
+                            {% endfor %}
+                        </li>
+                        {% endfor %}
+                    </ul>
                 </section>
 
                 <!-- ================================= -->
@@ -273,10 +295,10 @@
                     <h3>Identificação do Cliente</h3>
                     <form action="{{ url_for('finalizar_venda') }}" method="POST">
                         <label>CPF ou Telefone:</label>
-                        <input type="text" name="cpf" placeholder="Digite o CPF ou telefone">
+                        <input type="text" name="cpf" placeholder="Digite o CPF ou telefone" required>
 
                         <label>Nome do Cliente:</label>
-                        <input type="text" name="nome" placeholder="Digite o nome do cliente">
+                        <input type="text" name="nome" placeholder="Digite o nome do cliente" required>
 
                         <button type="submit">Finalizar Venda</button>
                     </form>

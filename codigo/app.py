@@ -1,5 +1,6 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 import sqlite3
+import unicodedata
 from contextlib import closing
 from datetime import datetime
 
@@ -10,17 +11,34 @@ app.secret_key = "fabrica_chocolate_erp_v1"
 
 
 # =========================================
+# UTILITÁRIOS
+# =========================================
+
+def normalizar(texto):
+    """Minúsculas e sem acentos/cedilha: 'Leite em Pó' -> 'leite em po'."""
+    decomposto = unicodedata.normalize("NFD", texto or "")
+    sem_acento = "".join(c for c in decomposto if not unicodedata.combining(c))
+    return sem_acento.casefold().strip()
+
+
+# =========================================
 # CRUD DE INGREDIENTE (entidade principal)
 # =========================================
 
 def listar_ingredientes(busca=""):
-    """READ: lista todos (ou filtra pelo nome). Retorna {id: {...}}."""
+    """READ: lista todos (ou filtra pelo nome, ignorando acentos e maiúsculas)."""
     with closing(conectar()) as conn:
         linhas = conn.execute(
             CONSULTAS["listar_ingredientes"],          # vem do crud.sql
-            {"busca": f"%{busca.strip()}%"},
+            {"busca": "%"},                            # traz tudo; o filtro é feito abaixo
         ).fetchall()
-    return {l["id"]: dict(l) for l in linhas}
+
+    termo = normalizar(busca)
+    return {
+        l["id"]: dict(l)
+        for l in linhas
+        if termo in normalizar(l["nome"])
+    }
 
 
 def criar_ingrediente(nome, estoque):
@@ -90,11 +108,26 @@ def excluir_ingrediente(id_ing):
 # =========================================
 
 def listar_chocolates():
+    """Lista os chocolates, já com a receita (ingredientes por caixa) de cada um."""
     with closing(conectar()) as conn:
         linhas = conn.execute(
             "SELECT id, nome, preco, prontos, vendidos FROM chocolates ORDER BY id"
         ).fetchall()
-    return {l["id"]: dict(l) for l in linhas}
+
+        itens = conn.execute(
+            "SELECT r.chocolate_id, i.nome, r.quantidade "
+            "FROM receitas r JOIN ingredientes i ON i.id = r.ingrediente_id "
+            "ORDER BY i.nome"
+        ).fetchall()
+
+    chocolates = {l["id"]: {**dict(l), "receita": []} for l in linhas}
+
+    for it in itens:
+        chocolates[it["chocolate_id"]]["receita"].append(
+            {"nome": it["nome"], "quantidade": it["quantidade"]}
+        )
+
+    return chocolates
 
 
 def comprar_ingredientes(escolha, quantidade, custo):
@@ -206,16 +239,22 @@ def vender_chocolates(carrinho, cpf="", nome_cliente=""):
     if not carrinho:
         raise ValueError("Carrinho vazio!")
 
-    # Mantém só os dígitos, para "123.456.789-00" e "12345678900"
+    # Nome e CPF/telefone são obrigatórios.
+    # Mantém só os dígitos do CPF, para "123.456.789-00" e "12345678900"
     # serem o mesmo cliente no programa de fidelidade
+    nome_cliente = (nome_cliente or "").strip()
     cpf = "".join(c for c in (cpf or "") if c.isdigit())
 
-    nome_informado = (nome_cliente or "").strip()
-    nome_final = nome_informado or "Cliente Balcão"
+    if not nome_cliente:
+        raise ValueError("Informe o nome do cliente!")
+
+    if not cpf:
+        raise ValueError("Informe o CPF ou telefone do cliente!")
 
     total = 0.0
     total_caixas = sum(carrinho.values())
     ganhou_brinde = False
+    nome_final = nome_cliente
 
     with transacao() as conn:
 
@@ -240,37 +279,36 @@ def vender_chocolates(carrinho, cpf="", nome_cliente=""):
             chocolates[id_item] = choc
 
         # Cliente + fidelidade (a cada 5 compras)
-        if cpf:
-            cliente = conn.execute(
-                "SELECT nome, compras FROM clientes WHERE cpf = ?", (cpf,)
-            ).fetchone()
+        cliente = conn.execute(
+            "SELECT nome, compras FROM clientes WHERE cpf = ?", (cpf,)
+        ).fetchone()
 
-            if cliente is None:
-                conn.execute(
-                    "INSERT INTO clientes (cpf, nome, compras) VALUES (?, ?, 0)",
-                    (cpf, nome_informado or "Cliente"),
-                )
-                nome_final = nome_informado or "Cliente"
-                compras = 0
-            else:
-                nome_final = cliente["nome"]
-                compras = cliente["compras"]
-
-            compras += 1
-
+        if cliente is None:
             conn.execute(
-                "UPDATE clientes SET compras = ? WHERE cpf = ?", (compras, cpf)
+                "INSERT INTO clientes (cpf, nome, compras) VALUES (?, ?, 0)",
+                (cpf, nome_cliente),
             )
+            nome_final = nome_cliente
+            compras = 0
+        else:
+            nome_final = cliente["nome"]
+            compras = cliente["compras"]
 
-            if compras % 5 == 0:
-                for id_item, quantidade in carrinho.items():
-                    if chocolates[id_item]["prontos"] > quantidade:
-                        conn.execute(
-                            "UPDATE chocolates SET prontos = prontos - 1 WHERE id = ?",
-                            (id_item,),
-                        )
-                        ganhou_brinde = True
-                        break
+        compras += 1
+
+        conn.execute(
+            "UPDATE clientes SET compras = ? WHERE cpf = ?", (compras, cpf)
+        )
+
+        if compras % 5 == 0:
+            for id_item, quantidade in carrinho.items():
+                if chocolates[id_item]["prontos"] > quantidade:
+                    conn.execute(
+                        "UPDATE chocolates SET prontos = prontos - 1 WHERE id = ?",
+                        (id_item,),
+                    )
+                    ganhou_brinde = True
+                    break
 
         # Registra a venda
         for id_item, quantidade in carrinho.items():
